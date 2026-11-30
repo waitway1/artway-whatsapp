@@ -1,6 +1,6 @@
 {
   "name": "artway-whatsapp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "WhatsApp 多账号与客户消息管理桌面软件",
   "author": "Artway",
   "main": "electron/main.cjs",
