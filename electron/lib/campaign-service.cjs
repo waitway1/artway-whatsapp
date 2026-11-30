@@ -8,7 +8,10 @@ class CampaignService {
     this.running = false;
     for (const saved of store.snapshot().jobs) {
       const job = structuredClone(saved);
-      if (['running', 'paused'].includes(job.status)) {
+      if (job.status === 'paused' && !this.job && !job.rows.some(row => row.status === 'sending')) {
+        this.job = job;
+        this.activeId = job.id;
+      } else if (['running', 'paused'].includes(job.status)) {
         job.status = 'interrupted';
         for (const row of job.rows) {
           if (row.status === 'sending') { row.status = 'unconfirmed'; row.reason = '上次退出时结果未确认，请手动核实，不会自动重发。'; }
@@ -72,6 +75,10 @@ class CampaignService {
     });
   }
   control(id, action) {
+    if (action === 'resume' && !this.running && this.job?.status !== 'paused') {
+      const completed = this.store.snapshot().jobs.find(job => job.id === id && job.status === 'completed');
+      if (completed?.rows.some(canRetryRow)) this.job = { ...completed, status: 'paused' };
+    }
     if (id !== this.job?.id || !['pause', 'resume', 'cancel'].includes(action)) throw new Error('任务操作无效。');
     if (action === 'pause' && this.job.status === 'running') this.job.status = 'paused';
     if (action === 'cancel' && ['running', 'paused'].includes(this.job.status)) {
@@ -79,6 +86,12 @@ class CampaignService {
       for (const row of this.job.rows.filter(r => r.status === 'pending')) { row.status = 'cancelled'; row.reason = '已停止，未发送'; }
     }
     if (action === 'resume' && this.job.status === 'paused') {
+      for (const row of this.job.rows) {
+        if (!canRetryRow(row)) continue;
+        row.resumeRetried = true;
+        row.status = 'pending';
+        row.reason = '继续任务时重试未完成内容。';
+      }
       this.job.status = 'running';
       if (!this.running) { this.running = true; this.launch(); }
     }
@@ -115,13 +128,16 @@ class CampaignService {
         row.status = 'sending'; this.save();
         let result;
         try {
-          result = await this.send(job.accountId, row, () => {
+          const dispatch = () => {
             if (job.status !== 'running') throw new Error('任务已暂停或停止，本条未发送。');
             const latest = this.customers.list().find(c => c.id === row.customerId);
             if ((!row.manual || row.customerId) && (!latest || latest.phone !== row.phone || recentlyContacted(latest, job.cooldownDays))) throw new Error('发送前客户已删除、号码修改或已有联系记录，本条未发送。');
             if(row.manual && this.customers.deletedCustomers.some(c=>[c.phone,...(c.importPhones||[])].includes(row.phone)))throw new Error('该号码已删除，本条未发送。');
             row.dispatched = true; this.save();
-          });
+          };
+          const send = () => this.send(job.accountId, row, dispatch, () => this.save());
+          result = await send();
+          if (result?.retryable && !row.dispatched && job.status === 'running') result = await send();
         } catch (error) { result = { status: row.dispatched ? 'unconfirmed' : 'failed', reason: error.message }; }
         if (!row.dispatched && job.status !== 'running') {
           row.status = job.status === 'paused' ? 'pending' : 'cancelled';
@@ -129,6 +145,13 @@ class CampaignService {
           this.save(); break;
         }
         const confirmed = row.dispatched === true && result?.status === 'succeeded' && typeof result.messageId === 'string' && result.messageId.length > 0;
+        if (!row.dispatched && result?.status === 'skipped') {
+          row.status = 'skipped';
+          row.reason = result.reason;
+          if (result.fatal && job.rows.some(item => item.status === 'pending')) job.status = 'paused';
+          this.save();
+          continue;
+        }
         row.status = confirmed ? 'succeeded' : result?.status === 'failed' ? 'failed' : 'unconfirmed';
         row.reason = result?.reason || (confirmed ? '' : '未获得 WhatsApp 发送确认');
         if (confirmed) {
@@ -149,4 +172,12 @@ class CampaignService {
     } finally { this.running = false; }
   }
 }
+function canRetryRow(row) {
+  if (row.resumeRetried || !['failed', 'unconfirmed'].includes(row.status)) return false;
+  const parts = Object.values(row.partProgress || {});
+  return row.dispatched
+    ? parts.length > 0 && parts.every(part => ['confirmed', 'failed'].includes(part.status))
+    : row.status === 'failed' && parts.length === 0;
+}
+
 module.exports = { CampaignService };

@@ -342,7 +342,7 @@ function registerIpcHandlers() {
     const filePath = selection.filePaths[0];
     const preview = readCustomerWorkbook(filePath);
     const token = randomUUID();
-    pendingCustomerImports.set(token, preview);
+    pendingCustomerImports.set(token, { ...preview, filePath });
     return {
       cancelled: false,
       token,
@@ -355,14 +355,57 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle("customers:import", (_event, token, model) => {
+  ipcMain.handle("customers:import", async (_event, token, model, limit) => {
     if (typeof model !== "string" || !model.trim() || model.trim().length > 60) throw new Error("请填写导入客户所属车型，最多60字。");
     if (typeof token !== "string") throw new Error("客户导入请求无效。");
     const preview = pendingCustomerImports.get(token);
     if (!preview) throw new Error("导入预览已失效，请重新选择 Excel 文件。");
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > preview.customers.length)) {
+      throw new Error("本次导入数量必须为 1 到表格记录总数之间的整数。");
+    }
     pendingCustomerImports.delete(token);
-    const report = customerStore.createMany(preview.customers.map((customer) => ({ ...customer, models: [model.trim()] })));
-    return { ...report, invalidRows: preview.invalidRows };
+    const before = customerStore.list();
+    const group = model.trim().replace(/\s+/g, " ");
+    const matches = (customer, phone) => customer.phone === phone || customer.importPhones?.includes(phone);
+    const seen = new Set();
+    const deferredPhones = new Set();
+    let accepted = 0;
+    let deferredCount = 0;
+    const rows = preview.customers.map((customer, index) => {
+      const { phone } = customer;
+      const existing = before.find(item => matches(item, phone));
+      const deleted = customerStore.deletedCustomers.some(item => matches(item, phone));
+      const duplicate = seen.has(phone);
+      seen.add(phone);
+      const eligible = !deleted && !duplicate && !existing?.models?.includes(group);
+      const deferred = eligible && limit !== undefined && accepted >= limit;
+      if (deferred) { deferredCount++; deferredPhones.add(phone); }
+      else if (eligible) accepted++;
+      return { customer, row: preview.rowNumbers[index], existing, deleted, duplicate, deferred, eligible };
+    });
+    const report = customerStore.createMany(rows.filter(row => !deferredPhones.has(row.customer.phone)).map(({ customer }) => ({ ...customer, models: [group] })));
+    try {
+      const XLSX = require("xlsx");
+      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const sheet = preview.workbook.Sheets[preview.sheetName];
+      XLSX.utils.sheet_add_aoa(sheet, [["导入状态", "导入日期"]], { origin: "D1" });
+      rows.forEach(({ row, existing, deleted, duplicate, deferred, eligible }) => {
+        const previousDate = sheet[`E${row}`]?.v;
+        const status = deleted ? "已删除，跳过" : duplicate ? "表内重复，跳过" : deferred ? "待导入" : !existing ? "本次新增" : eligible ? "本次加入当前分组" : "此前已导入";
+        let markedDate = "";
+        if (!deleted && !duplicate && !deferred) {
+          if (eligible) markedDate = date;
+          else if (/^\d{4}-\d{2}-\d{2}$/.test(previousDate || "")) markedDate = previousDate;
+        }
+        XLSX.utils.sheet_add_aoa(sheet, [[status, markedDate]], { origin: `D${row}` });
+      });
+      const base = path.parse(preview.filePath);
+      const markedName = `${base.name.replace(/_导入标注_.*$/, "")}_导入标注_${date}_${token.slice(0,8)}.xlsx`;
+      await fs.writeFile(path.join(base.dir, markedName), XLSX.write(preview.workbook, { bookType: "xlsx", type: "buffer" }), { flag: "wx" });
+      return { ...report, deferredCount, invalidRows: preview.invalidRows, markedName };
+    } catch (error) {
+      return { ...report, deferredCount, invalidRows: preview.invalidRows, markError: error.message };
+    }
   });
 
   ipcMain.handle("accounts:create", (_event, input) => {
@@ -465,11 +508,11 @@ app.whenReady().then(() => {
     store: new CampaignStore(path.join(app.getPath("userData"), "campaigns.json")),
     customers: customerStore,
     getAccount: id => accountStore.get(id),
-    send: async (accountId, row, onDispatch) => {
+    send: async (accountId, row, onDispatch, saveProgress) => {
       const view = getOrCreateAccountView(accountStore.get(accountId));
       await view.initialLoad;
       const options = useMockBrowser ? { mockUrl: `file://${path.join(__dirname, 'mock-send.html').replace(/\\/g, '/')}`, readyTimeout: 2500, ackTimeout: 1200 } : {};
-      return sendWhatsAppMessage(view.webContents, row, onDispatch, options);
+      return sendWhatsAppMessage(view.webContents, row, onDispatch, { ...options, saveProgress });
     },
     ...(useMockBrowser ? {delay: async () => {}} : {}),
     publish: job => {

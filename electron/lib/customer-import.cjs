@@ -51,9 +51,11 @@ function readCustomerWorkbook(filePath) {
     const address = `${String.fromCharCode(65 + index)}1`;
     if (sheet[address]?.v !== header || sheet[address]?.f) throw new Error(`模板格式不符：${address} 表头必须为“${header}”，不得增删列或调整顺序。`);
   });
+  const annotated = sheet.D1?.v === "导入状态" && !sheet.D1.f && sheet.E1?.v === "导入日期" && !sheet.E1.f;
   const rowNumbers = new Set();
   for (const [address, cell] of Object.entries(sheet)) {
     if (address.startsWith("!") || (!cell.f && (cell.v === undefined || cell.v === null || cell.v === ""))) continue;
+    if (annotated && /^[DE][1-9]\d*$/.test(address) && !cell.f) continue;
     if (!/^[A-C][1-9]\d*$/.test(address)) throw new Error("模板格式不符：客户名单仅允许 A–C 三列，不得添加其他列内容。");
     const row = Number(address.slice(1));
     if (row > 1) rowNumbers.add(row);
@@ -74,7 +76,7 @@ function readCustomerWorkbook(filePath) {
     const country = normalizeCountryName(countryValue);
     customers.push({ name, country, phone, status: "new", displayName: `${name}-${country}` });
   }
-  return { sheetName: "客户名单", customers, invalidRows: 0 };
+  return { sheetName: "客户名单", customers, rowNumbers: [...rowNumbers].sort((a,b)=>a-b), workbook, invalidRows: 0 };
 }
 
 module.exports = { normalizeCountryName, readCustomerWorkbook, TEMPLATE_HEADERS };

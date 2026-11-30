@@ -11,6 +11,7 @@ function recent(customer: Customer, days: number) {
 }
 
 export function BulkCampaignPage({ candidates, accounts, activeId, modelName, onBack }: { candidates: Customer[]; accounts: WhatsAppAccount[]; activeId: string | null; modelName: string; onBack: () => void }) {
+  const [contactCount, setContactCount] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [accountId, setAccountId] = useState(activeId || accounts[0]?.id || '');
   const [mode, setMode] = useState<'customers' | 'test'>('customers');
@@ -40,10 +41,11 @@ export function BulkCampaignPage({ candidates, accounts, activeId, modelName, on
   const job = jobs.find(j => j.id === jobId);
   const activeJob = jobs.find(j => ['running','paused'].includes(j.status));
   const locked = !!activeJob;
-  const selectedCustomers = candidates.filter(c => selected.has(c.id));
-  const selectable = candidates.filter(c => /^[1-9]\d{6,14}$/.test(c.phone || '') && !recent(c, Math.max(7, Number(cooldown) || 7)));
-  useEffect(() => { setSelected(previous => new Set([...previous].filter(id => candidates.some(c => c.id === id && !recent(c, Math.max(7,Number(cooldown)||7)))))); }, [candidates,cooldown]);
-  const eligible = selectedCustomers.filter(c => /^[1-9]\d{6,14}$/.test(c.phone || '') && !recent(c, Number(cooldown)));
+  const contactCounts = [...new Set(candidates.map(c => c.contactHistory?.length ?? 0))].sort((a, b) => a - b);
+  const filteredCustomers = candidates.filter(c => contactCount === "" || (c.contactHistory?.length ?? 0) === Number(contactCount));
+  const selectable = filteredCustomers.filter(c => /^[1-9]\d{6,14}$/.test(c.phone || '') && !recent(c, Math.max(7, Number(cooldown) || 7)));
+  const eligible = selectable.filter(c => selected.has(c.id));
+  const selectedCustomers = eligible;
   const preview = eligible[0] || selectedCustomers[0];
   const hasContent = !!body.trim() || attachments.length > 0;
   const testValid = /^[1-9]\d{6,14}$/.test(testPhone);
@@ -57,7 +59,7 @@ export function BulkCampaignPage({ candidates, accounts, activeId, modelName, on
     setTemplates(previous => [saved, ...previous.filter(t => t.id !== saved.id)]); setTemplateId(saved.id); setNotice('消息模板已保存，下次可直接选用。');
   });
   const start = () => void action(async () => {
-    const created = await window.artway.startCampaign({body,accountId,customerIds:mode==='test'?[]:[...selected],...(mode==='test'?{testPhone}:{}),attachmentIds:attachments.map(a=>a.id),cooldownDays:mode==='test'?0:Math.max(7,Number(cooldown)),intervalSeconds:mode==='test'?0:Number(interval)*60});
+    const created = await window.artway.startCampaign({body,accountId,customerIds:mode==='test'?[]:eligible.map(c => c.id),...(mode==='test'?{testPhone}:{}),attachmentIds:attachments.map(a=>a.id),cooldownDays:mode==='test'?0:Math.max(7,Number(cooldown)),intervalSeconds:mode==='test'?0:Number(interval)*60});
     mergeJob(created); setJobId(created.id); setConfirm(false);
   });
   return <section className="bulk-page" aria-label="WhatsApp群发工作区">
@@ -69,8 +71,14 @@ export function BulkCampaignPage({ candidates, accounts, activeId, modelName, on
           <div><Field label="发送账号" required><Select aria-label="发送账号" value={accountId} disabled={locked} onChange={(_,d)=>setAccountId(d.value)}>{!accounts.length && <option value="">请先添加并登录账号</option>}{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</Select></Field></div>
           <div className="bulk-recipient-modes"><Button appearance={mode==='customers'?'primary':'secondary'} disabled={locked} onClick={()=>setMode('customers')}>车型客户</Button><Button appearance={mode==='test'?'primary':'secondary'} disabled={locked} onClick={()=>setMode('test')}>输入号码测试</Button></div>
           {mode==='test' ? <Field label="测试号码" required hint="包含国际区号，7–15位纯数字。不新建客户；若匹配已有客户，发送成功后记录联系。"><Input aria-label="测试号码" value={testPhone} disabled={locked} placeholder="例如 8613287657150" onChange={(_,d)=>setTestPhone(d.value.replace(/[\s()+.-]/g,''))}/></Field> : <>
-          <div className="bulk-recipient-heading"><Checkbox label={`选择本车型客户（${selectedCustomers.length}/${candidates.length}）`} checked={selected.size === selectable.length && selectable.length > 0 ? true : selected.size ? 'mixed' : false} disabled={locked||!selectable.length} onChange={(_,d)=>setSelected(d.checked === true ? new Set(selectable.map(c=>c.id)) : new Set())}/><span>预计发送 {eligible.length} 位</span></div>
-          <div className="bulk-recipients" aria-label="群发客户选择">{candidates.map(c=><div key={c.id}><Checkbox label={`${c.name}（${c.country || '国家未填'}）`} checked={selected.has(c.id)} disabled={locked||!selectable.some(item=>item.id===c.id)} onChange={(_,d)=>setSelected(previous=>{ const next=new Set(previous); if(d.checked)next.add(c.id);else next.delete(c.id);return next; })}/><small>{recent(c,Number(cooldown)) ? '最近联系未满排除天数，暂不可选' : `${c.contactHistory?.length || 0} 次联系`}</small></div>)}{!candidates.length && <p>当前车型没有客户，请返回列表导入。</p>}</div>
+          <Field label="按联系次数筛选">
+            <Select aria-label="按联系次数筛选" value={contactCount} disabled={locked} onChange={(_, d) => { setContactCount(d.value); setSelected(new Set()); }}>
+              <option value="">全部联系次数</option>
+              {contactCounts.map(count => <option key={count} value={count}>{count} 次</option>)}
+            </Select>
+          </Field>
+          <div className="bulk-recipient-heading"><Checkbox label={`选择本车型客户（${selectedCustomers.length}/${selectable.length}）`} checked={eligible.length === selectable.length && selectable.length > 0 ? true : eligible.length ? 'mixed' : false} disabled={locked||!selectable.length} onChange={(_,d)=>setSelected(d.checked === true ? new Set(selectable.map(c=>c.id)) : new Set())}/><span>预计发送 {eligible.length} 位</span></div>
+          <div className="bulk-recipients" aria-label="群发客户选择">{filteredCustomers.map(c=><div key={c.id}><Checkbox label={`${c.name}（${c.country || '国家未填'}）`} checked={eligible.some(item=>item.id===c.id)} disabled={locked||!selectable.some(item=>item.id===c.id)} onChange={(_,d)=>setSelected(previous=>{ const next=new Set(previous); if(d.checked)next.add(c.id);else next.delete(c.id);return next; })}/><small>{recent(c,Number(cooldown)) ? '最近联系未满排除天数，暂不可选' : `${c.contactHistory?.length || 0} 次联系`}</small></div>)}{!filteredCustomers.length && <p>没有符合该联系次数的客户。</p>}</div>
           </>}
         </section>
         <section className="bulk-section"><div className="bulk-section-title"><span>02</span><h2>消息与模板</h2></div>
@@ -88,7 +96,16 @@ export function BulkCampaignPage({ candidates, accounts, activeId, modelName, on
         <section className="bulk-results" aria-label="群发任务结果"><div className="bulk-section-title"><h2>发送任务</h2>{job && <span>{jobLabels[job.status]}</span>}</div>
           <Select aria-label="查看群发记录" value={jobId} onChange={(_,d)=>setJobId(d.value)}><option value="">尚无任务</option>{jobs.map(j=><option key={j.id} value={j.id}>{j.title} · {new Date(j.createdAt).toLocaleDateString('zh-CN')}</option>)}</Select>
           {job ? <><div className="bulk-result-counts"><span>成功 <strong>{counts.succeeded}</strong></span><span>失败 <strong>{counts.failed}</strong></span><span>待核实 <strong>{counts.unconfirmed}</strong></span><span>跳过 <strong>{counts.skipped + counts.cancelled}</strong></span></div><progress aria-label="群发进度" max={job.rows.length} value={job.rows.length-counts.pending-counts.sending}/>
-          {['running','paused'].includes(job.status) && <div className="bulk-task-controls"><Button disabled={busy} icon={job.status==='running'?<Pause size={14}/>:<Play size={14}/>} onClick={()=>void action(async()=>{mergeJob(await window.artway.controlCampaign(job.id,job.status==='running'?'pause':'resume'));})}>{job.status==='running'?'暂停任务':'继续待发送客户'}</Button><Button disabled={busy} icon={<Square size={13}/>} onClick={()=>void action(async()=>{mergeJob(await window.artway.controlCampaign(job.id,'cancel'));})}>停止任务</Button></div>}
+          {['running','paused'].includes(job.status) && <div className="bulk-task-controls"><Button disabled={busy} icon={job.status==='running'?<Pause size={14}/>:<Play size={14}/>} onClick={()=>void action(async()=>{mergeJob(await window.artway.controlCampaign(job.id,job.status==='running'?'pause':'resume'));})}>{job.status==='running'?'暂停任务':'继续发送（优先重试失败）'}</Button><Button disabled={busy} icon={<Square size={13}/>} onClick={()=>void action(async()=>{mergeJob(await window.artway.controlCampaign(job.id,'cancel'));})}>停止任务</Button></div>}
+          {job.status === 'completed' && !locked && job.rows.some(row => {
+            if (row.resumeRetried || !['failed', 'unconfirmed'].includes(row.status)) return false;
+            const parts = Object.values(row.partProgress || {});
+            return row.dispatched
+              ? parts.length > 0 && parts.every(part => ['confirmed', 'failed'].includes(part.status))
+              : row.status === 'failed' && parts.length === 0;
+          }) && <Button disabled={busy} onClick={() => void action(async () => {
+            mergeJob(await window.artway.controlCampaign(job.id, 'resume'));
+          })}>仅重试未完成内容</Button>}
           <div className="bulk-result-list">{job.rows.map(row=><div key={row.id} className={`bulk-result-row result-${row.status}`}><div><strong>{row.name}</strong><span>{statuses[row.status]}</span></div><small>{row.status==='succeeded' ? `${row.noCustomerContact ? '测试发送成功，未新建客户' : row.contactRecorded ? '联系次数已 +1' : '联系记录待处理'} · ${row.sentDate}` : row.reason || (row.status==='sending'?'正在等待 WhatsApp 确认':'尚未发送')}{row.status==='succeeded' && row.reason ? ` · ${row.reason}`:''}</small></div>)}</div></> : <p className="bulk-empty-results">任务开始后，这里会逐位显示发送结果。成功表示 WhatsApp 已确认发出，不代表对方已读。</p>}
           <p className="bulk-result-footnote">失败、待核实均不增加联系次数，也不会自动重发。暂停或停止在当前客户处理结束后生效。</p>
         </section>

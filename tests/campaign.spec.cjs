@@ -72,6 +72,11 @@ test('fixed columns, persistent templates and mock success/failure/uncertainty d
   await window.getByRole('button',{name:'客户列表',exact:true}).click();
   await window.getByRole('button',{name:'群发消息',exact:true}).click();
   await expect(window.getByRole('checkbox',{name:/选择本车型客户/})).not.toBeChecked();
+  const contactFilter = window.getByRole('combobox', { name: '按联系次数筛选' });
+  await contactFilter.selectOption('1');
+  await expect(window.getByRole('checkbox', { name: 'Beta（阿联酋）', exact: true })).toHaveCount(0);
+  await expect(window.getByRole('checkbox', { name: /选择本车型客户/ })).toBeDisabled();
+  await contactFilter.selectOption('');
   await expect(window.getByRole('checkbox',{name:'Alpha（澳大利亚）',exact:true})).toBeDisabled();
   await window.getByRole('checkbox',{name:/选择本车型客户/}).check();
   await expect(window.getByRole('checkbox',{name:'Alpha（澳大利亚）',exact:true})).not.toBeChecked();
@@ -117,18 +122,23 @@ test('manual test sending supports saved images and files without creating a cus
   await page.getByRole('button',{name:'客户名单',exact:true}).click();
   await page.getByRole('button',{name:'群发消息',exact:true}).click();
   await page.getByRole('button',{name:'输入号码测试',exact:true}).click();
-  await page.getByRole('textbox',{name:'测试号码',exact:true}).fill('10000000001');
+  await page.getByRole('textbox',{name:'测试号码',exact:true}).fill('10000000004');
   await page.getByRole('combobox',{name:'选用模板',exact:true}).selectOption(saved.templates[0].id);
   await expect(page.locator('.bulk-attachments > div')).toHaveCount(2);
+  await page.getByRole('textbox', {name:'群发消息内容'}).fill('Send this text once');
   await page.getByRole('button',{name:'检查并发送测试',exact:true}).click();
-  await expect(page.getByRole('dialog')).toContainText('只发送到测试号码 +10000000001');
+  await expect(page.getByRole('dialog')).toContainText('只发送到测试号码 +10000000004');
   await page.getByRole('button',{name:'确认发送到测试号码',exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>window.artway.campaignState().then(s=>s.jobs[0]?.status)),{timeout:25000}).toBe('completed');
   const result=await page.evaluate(()=>window.artway.campaignState());
   expect(result.jobs[0].rows).toHaveLength(1);
   expect(result.jobs[0].rows[0].status).toBe('succeeded');
   expect(result.jobs[0].rows[0].noCustomerContact).toBe(true);
-  expect(result.jobs[0].rows[0].messageId.split(',')).toHaveLength(2);
+  expect(result.jobs[0].rows[0].messageId.split(',')).toHaveLength(3);
+  expect(Object.values(result.jobs[0].rows[0].partProgress).map(part => part.status)).toEqual(['confirmed', 'confirmed', 'confirmed']);
+  const bubbles = await app.evaluate(({webContents}) => webContents.getAllWebContents().find(w => w.getURL().includes('mock-send.html')).executeJavaScript("[...document.querySelectorAll('#messages [data-id]')].map(n => ({ text: n.innerText, failed: !!n.querySelector('[data-icon=msg-error]') }))"));
+  expect(bubbles.filter(b => b.text === 'Send this text once')).toHaveLength(1);
+  expect(bubbles.filter(b => b.failed)).toHaveLength(1);
   expect(await page.evaluate(()=>window.artway.listCustomers())).toEqual([]);
   await page.screenshot({path:path.join(root,'test-results','manual-attachments.png')});
  }finally{await app.close();}

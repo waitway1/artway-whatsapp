@@ -113,8 +113,24 @@ test("downloads the reference template and imports strictly validated customers"
     await window.getByRole("button", { name: "选择文件" }).click();
     await expect(window.getByRole("button", { name: "确认导入 3 条" })).toBeVisible();
 
-    await window.getByRole("button", { name: "确认导入 3 条" }).click();
-    await expect(window.getByText("已添加 2 位客户，跳过 1 条重复号码。", { exact: true })).toBeVisible();
+    const amount = window.getByRole("textbox", { name: "本次导入数量" });
+    await amount.fill("0");
+    await expect(window.getByRole("button", { name: "确认导入最多 0 位" })).toBeDisabled();
+    await amount.fill("1");
+    await window.getByRole("button", { name: "确认导入最多 1 位" }).click();
+    await expect(window.getByText(/已添加 1 位客户，跳过 1 条重复号码。.*标注副本已保存/)).toBeVisible();
+    const markedFile = fs.readdirSync(userDataDir).find(name => name.startsWith("customers_导入标注_"));
+    const marked = require("../electron/lib/customer-import.cjs").readCustomerWorkbook(path.join(userDataDir, markedFile));
+    expect(marked.customers).toHaveLength(3);
+    const markedSheet = marked.workbook.Sheets["客户名单"];
+    expect(markedSheet.D2.v).toBe("本次新增");
+    expect(markedSheet.D3.v).toBe("表内重复，跳过");
+    expect(markedSheet.D4.v).toBe("待导入");
+    expect(markedSheet.E2.v).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await window.getByRole("button", { name: "选择文件" }).click();
+    await window.getByRole("textbox", { name: "本次导入数量" }).fill("1");
+    await window.getByRole("button", { name: "确认导入最多 1 位" }).click();
+    await expect(window.getByText(/已添加 1 位客户，跳过 2 条重复号码。/)).toBeVisible();
     await window.getByRole("button", { name: "关闭", exact: true }).click();
     await window.getByRole("button", { name: "筛选车型 Ford Ranger T9", exact: true }).click();
     await expect(window.getByRole("button", { name: "DSR", exact: true })).toBeVisible();

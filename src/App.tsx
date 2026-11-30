@@ -209,11 +209,11 @@ export function App() {
     }
   };
 
-  const handleImportCustomers = async (token: string, model: string): Promise<CustomerImportResult> => {
+  const handleImportCustomers = async (token: string, model: string, limit?: number): Promise<CustomerImportResult> => {
     setBusy(true);
     setError(null);
     try {
-      const report = await window.artway.importCustomers(token, model);
+      const report = await window.artway.importCustomers(token, model, limit);
       setCustomers(report.customers);
       setPage("customers");
       return report;
@@ -498,7 +498,7 @@ interface CustomerDirectoryDialogProps {
   busy: boolean;
   onOpenChange: (open: boolean) => void;
   onSelectExcel: () => Promise<CustomerImportSelection>;
-  onImport: (token: string, model: string) => Promise<CustomerImportResult>;
+  onImport: (token: string, model: string, limit?: number) => Promise<CustomerImportResult>;
 }
 
 function CustomerDirectoryDialog({
@@ -510,6 +510,7 @@ function CustomerDirectoryDialog({
   onImport,
 }: CustomerDirectoryDialogProps) {
   const [model, setModel] = useState("");
+  const [quantity, setQuantity] = useState("");
   const [preview, setPreview] = useState<CustomerImportSelection | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
 
@@ -526,15 +527,18 @@ function CustomerDirectoryDialog({
   const selectExcel = () => {
     setPreview(null); setSummary(null); setImportError("");
     void onSelectExcel().then((selection) => {
-      if (!selection.cancelled) { setPreview(selection); if (selection.suggestedModel) setModel(selection.suggestedModel); }
+      if (!selection.cancelled) { setQuantity(""); setPreview(selection); if (selection.suggestedModel) setModel(selection.suggestedModel); }
     }).catch((reason) => setImportError(reason instanceof Error ? reason.message : "上传失败，请重试。"));
   };
 
+  const limit = quantity === "" ? undefined : Number(quantity);
+  const validQuantity = limit === undefined || (/^\d+$/.test(quantity) && limit >= 1 && limit <= (preview?.candidateCount ?? 0));
+
   const importPreview = () => {
-    if (!preview?.token || !model.trim()) return;
+    if (!preview?.token || !model.trim() || !validQuantity) return;
     setImportError("");
-    void onImport(preview.token, model.trim()).then((report) => {
-      setSummary(`已添加 ${report.created} 位客户，跳过 ${report.skippedDuplicate} 条重复号码。${report.skippedDeleted ? ` 已跳过 ${report.skippedDeleted} 位已删除客户。` : ""}${report.updatedCategories ? ` 已为 ${report.updatedCategories} 位已有客户补充车型分类。` : ""}`);
+    void onImport(preview.token, model.trim(), limit).then((report) => {
+      setSummary(`已添加 ${report.created} 位客户，跳过 ${report.skippedDuplicate} 条重复号码。${report.skippedDeleted ? ` 已跳过 ${report.skippedDeleted} 位已删除客户。` : ""}${report.updatedCategories ? ` 已为 ${report.updatedCategories} 位已有客户补充车型分类。` : ""}${report.deferredCount ? ` ${report.deferredCount} 位客户留待下次导入。` : ""}${report.markedName ? ` 标注副本已保存到原表目录：${report.markedName}` : report.markError ? ` 客户已导入，但标注副本保存失败：${report.markError}` : ""}`);
       setPreview(null);
     }).catch((reason) => { setPreview(null); setImportError(reason instanceof Error ? reason.message : "导入失败，请重新上传。"); });
   };
@@ -572,6 +576,9 @@ function CustomerDirectoryDialog({
                   </div>
                   <Text className="customer-import-count">{preview.candidateCount} 条可导入</Text>
                 </div>
+                <Field label="本次导入数量" hint="留空导入全部。按表格顺序处理，已在当前分组、重复和已删除的号码不占名额。" validationState={validQuantity ? "none" : "error"} validationMessage={validQuantity ? undefined : `请输入 1–${preview.candidateCount} 的整数。`}>
+                  <Input aria-label="本次导入数量" inputMode="numeric" placeholder="全部" value={quantity} disabled={busy} onChange={(_, data) => setQuantity(data.value)} />
+                </Field>
                 <div className="customer-preview-list">
                   {preview.customers?.map((customer) => (
                     <div key={`${customer.displayName}-${preview.customers?.indexOf(customer)}`} className="customer-preview-row">
@@ -598,10 +605,10 @@ function CustomerDirectoryDialog({
               <Button
                 appearance="primary"
                 icon={busy ? <Spinner size="tiny" /> : <FileSpreadsheet size={16} />}
-                disabled={busy || !model.trim()}
+                disabled={busy || !model.trim() || !validQuantity}
                 onClick={importPreview}
               >
-                确认导入 {preview.candidateCount} 条
+                {limit === undefined ? `确认导入 ${preview.candidateCount} 条` : `确认导入最多 ${limit} 位`}
               </Button>
             )}
           </DialogActions>

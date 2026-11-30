@@ -55,6 +55,9 @@ export interface CustomerImportSelection {
 }
 
 export interface CustomerImportResult {
+  markedName?: string;
+  deferredCount?: number;
+  markError?: string;
   created: number;
   skippedDuplicate: number;
   skippedDeleted?: number;
@@ -97,7 +100,7 @@ export interface ArtwayApi {
   downloadCustomerTemplate: () => Promise<{ cancelled: boolean; filePath?: string }>;
   listCustomers: () => Promise<Customer[]>;
   selectCustomerExcel: () => Promise<CustomerImportSelection>;
-  importCustomers: (token: string, model: string) => Promise<CustomerImportResult>;
+  importCustomers: (token: string, model: string, limit?: number) => Promise<CustomerImportResult>;
   reloadActiveAccount: () => Promise<{ ok: true }>;
   setBrowserBounds: (bounds: BrowserBounds) => Promise<{ ok: true }>;
   setBrowserVisible: (visible: boolean) => Promise<{ ok: true }>;
@@ -107,7 +110,7 @@ export interface ArtwayApi {
 export interface MessageAttachment { id: string; name: string; kind: "image" | "file"; size: number; previewUrl?: string; }
 export interface MessageTemplate { attachmentIds?: string[]; id: string; name: string; body: string; updatedAt: string; }
 export type SendStatus = 'pending' | 'sending' | 'succeeded' | 'failed' | 'unconfirmed' | 'skipped' | 'cancelled';
-export interface CampaignRow { id: string; customerId: string | null; noCustomerContact?: boolean; name: string; country: string; phone: string; message: string; status: SendStatus; reason: string; sentDate?: string; contactRecorded?: boolean; }
+export interface CampaignRow { dispatched?: boolean; resumeRetried?: boolean; partProgress?: Record<string, {status: string}>; id: string; customerId: string | null; noCustomerContact?: boolean; name: string; country: string; phone: string; message: string; status: SendStatus; reason: string; sentDate?: string; contactRecorded?: boolean; }
 export interface CampaignJob { id: string; title: string; accountId: string; accountName: string; body: string; cooldownDays: number; intervalSeconds: number; status: 'running' | 'paused' | 'completed' | 'cancelled' | 'interrupted'; createdAt: string; rows: CampaignRow[]; }
 export interface CampaignState { templates: MessageTemplate[]; jobs: CampaignJob[]; }
 

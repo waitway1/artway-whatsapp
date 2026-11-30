@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld("artway", {
   downloadCustomerTemplate: () => ipcRenderer.invoke("customers:download-template"),
   listCustomers: () => ipcRenderer.invoke("customers:list"),
   selectCustomerExcel: () => ipcRenderer.invoke("customers:select-excel"),
-  importCustomers: (token, model) => ipcRenderer.invoke("customers:import", token, model),
+  importCustomers: (token, model, limit) => ipcRenderer.invoke("customers:import", token, model, limit),
   reloadActiveAccount: () => ipcRenderer.invoke("browser:reload"),
   setBrowserBounds: (bounds) => ipcRenderer.invoke("browser:set-bounds", bounds),
   setBrowserVisible: (visible) => ipcRenderer.invoke("browser:set-visible", visible),

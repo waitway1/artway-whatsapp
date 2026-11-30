@@ -145,3 +145,52 @@ test('manual tests bypass cooldown and delay even for a recently contacted custo
  assert.equal(c.service.state().jobs[0].intervalSeconds,0);
  assert.throws(()=>c.service.start({...c.input,cooldownDays:0,intervalSeconds:0}),/7–365/);
 });
+
+test('a confirmed invalid number is skipped and the next recipient still sends', async () => {
+  const context = setup(async (_account, row, onDispatch) => {
+    if (row.phone.endsWith('2')) return { status: 'skipped', reason: '号码无效' };
+    onDispatch();
+    return { status: 'succeeded', messageId: row.id };
+  });
+  context.service.start(context.input);
+  await context.service.task;
+  const [job] = context.service.state().jobs;
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(job.rows.map(row => row.status), ['succeeded', 'skipped', 'succeeded']);
+  assert.deepEqual(context.customers.list().map(c => c.contactHistory?.length || 0), [1, 0, 1]);
+});
+
+test('retries a recoverable preparation failure once before dispatch', async () => {
+  let attempts = 0;
+  const context = setup(async (_account, row, dispatch) => {
+    if (++attempts === 1) return {status: 'failed', retryable: true, reason: '联系人入口未就绪'};
+    dispatch();
+    return {status: 'succeeded', messageId: row.id};
+  });
+  context.input.customerIds = context.input.customerIds.slice(0, 1);
+  context.service.start(context.input);
+  await context.service.task;
+  assert.equal(attempts, 2);
+  assert.equal(context.service.state().jobs[0].rows[0].status, 'succeeded');
+});
+
+test('resume retries a safe failure before the remaining recipients', async () => {
+  const attempts = [];
+  const context = setup(async (_account, row, dispatch) => {
+    attempts.push(row.phone);
+    if (attempts.length === 1) return {status: 'failed', fatal: true, reason: '联系人入口未就绪'};
+    dispatch();
+    return {status: 'succeeded', messageId: row.id};
+  });
+  const job = context.service.start(context.input);
+  await context.service.task;
+  assert.equal(context.service.state().jobs[0].status, 'paused');
+  const restored = new CampaignService({
+    store: new CampaignStore(context.store.file), customers: context.customers,
+    getAccount: context.service.getAccount, send: context.service.send, delay: async () => {},
+  });
+  assert.equal(attempts.length, 1);
+  restored.control(job.id, 'resume');
+  await restored.task;
+  assert.deepEqual(attempts.map(phone => phone.slice(-1)), ['1', '1', '2', '3']);
+});

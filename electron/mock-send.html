@@ -5,6 +5,7 @@
 const phone = new URLSearchParams(location.search).get('phone');
 document.querySelector('#phone').textContent = '+' + phone;
 document.querySelector('#phone').title = '+' + phone;
+let imageAttempts = 0;
 function sendBubble(file) {
  const input = document.querySelector('[contenteditable]');
  const bubble = document.createElement('div');
@@ -13,12 +14,13 @@ function sendBubble(file) {
  if(file){content.textContent=file.name;if(file.type.startsWith('image/')){const image=document.createElement('img');image.src=URL.createObjectURL(file);bubble.append(image);}}
  const icon = document.createElement('span'); icon.dataset.icon = 'msg-time';
  bubble.append(content, icon); document.querySelector('#messages').append(bubble); input.textContent = '';
- setTimeout(() => { icon.dataset.icon = phone.endsWith('2') ? 'msg-error' : phone.endsWith('3') ? 'msg-time' : 'msg-check'; }, 80);
+ const failFirstImage = phone.endsWith('4') && file?.type.startsWith('image/') && ++imageAttempts === 1;
+ setTimeout(() => { icon.dataset.icon = failFirstImage || phone.endsWith('2') ? 'msg-error' : phone.endsWith('3') ? 'msg-time' : 'msg-check'; }, 80);
 }
 document.querySelector('button').onclick = () => sendBubble();
 document.querySelectorAll('input[type="file"]').forEach(input=>input.onchange=()=>{
  if(!input.multiple && input.accept==='image/*')throw new Error('Sticker input must never be selected');
- const file=input.files[0];const preview=document.createElement('div');preview.id='artway-media-preview';preview.setAttribute('role','dialog');
+ const file=input.files[0];if(!file)return;input.value='';const preview=document.createElement('div');preview.id='artway-media-preview';preview.setAttribute('role','dialog');
  const button=document.createElement('button');button.innerHTML='<span data-icon="send">发送</span>';button.onclick=()=>{sendBubble(file);preview.remove();};preview.append(file.name,button);document.body.append(preview);
 });
 </script>
