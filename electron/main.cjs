@@ -384,27 +384,24 @@ function registerIpcHandlers() {
       return { customer, row: preview.rowNumbers[index], existing, deleted, duplicate, deferred, eligible };
     });
     const report = customerStore.createMany(rows.filter(row => !deferredPhones.has(row.customer.phone)).map(({ customer }) => ({ ...customer, models: [group] })));
+    const result = { ...report, deferredCount, invalidRows: preview.invalidRows };
+    const last = rows.findLast(row => row.eligible && !row.deferred);
+    if (!last) return result;
+
+    const temporaryPath = preview.filePath + "." + token + ".tmp";
     try {
-      const XLSX = require("xlsx");
-      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-      const sheet = preview.workbook.Sheets[preview.sheetName];
-      XLSX.utils.sheet_add_aoa(sheet, [["导入状态", "导入日期"]], { origin: "D1" });
-      rows.forEach(({ row, existing, deleted, duplicate, deferred, eligible }) => {
-        const previousDate = sheet[`E${row}`]?.v;
-        const status = deleted ? "已删除，跳过" : duplicate ? "表内重复，跳过" : deferred ? "待导入" : !existing ? "本次新增" : eligible ? "本次加入当前分组" : "此前已导入";
-        let markedDate = "";
-        if (!deleted && !duplicate && !deferred) {
-          if (eligible) markedDate = date;
-          else if (/^\d{4}-\d{2}-\d{2}$/.test(previousDate || "")) markedDate = previousDate;
-        }
-        XLSX.utils.sheet_add_aoa(sheet, [[status, markedDate]], { origin: `D${row}` });
-      });
-      const base = path.parse(preview.filePath);
-      const markedName = `${base.name.replace(/_导入标注_.*$/, "")}_导入标注_${date}_${token.slice(0,8)}.xlsx`;
-      await fs.writeFile(path.join(base.dir, markedName), XLSX.write(preview.workbook, { bookType: "xlsx", type: "buffer" }), { flag: "wx" });
-      return { ...report, deferredCount, invalidRows: preview.invalidRows, markedName };
+      const { markImportRow } = require("./lib/import-marker.cjs");
+      const current = await fs.readFile(preview.filePath);
+      if (!current.equals(preview.sourceBytes)) throw new Error("原表在预览后已修改。");
+      const marked = markImportRow(current, last.row);
+      await fs.writeFile(temporaryPath, marked, { flag: "wx" });
+      if (!(await fs.readFile(preview.filePath)).equals(current)) throw new Error("原表在写入前已修改。");
+      await fs.rename(temporaryPath, preview.filePath);
+      return { ...result, markedRow: last.row };
     } catch (error) {
-      return { ...report, deferredCount, invalidRows: preview.invalidRows, markError: error.message };
+      return { ...result, markError: error.message };
+    } finally {
+      await fs.unlink(temporaryPath).catch(() => {});
     }
   });
 

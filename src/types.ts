@@ -55,7 +55,7 @@ export interface CustomerImportSelection {
 }
 
 export interface CustomerImportResult {
-  markedName?: string;
+  markedRow?: number;
   deferredCount?: number;
   markError?: string;
   created: number;

@@ -42,7 +42,7 @@ export function CustomerPage({ customers, accounts, activeId, loading, onImport,
       <div><div className="customers-eyebrow">客户工作区</div><h1>每一次联系，都有记录。</h1><p>管理客户资料与跟进进度，在账号内继续沟通。</p></div>
       <div className="customer-template-actions">
         <Button appearance="primary" icon={<Send size={16} />} disabled={loading || busy || dirty} onClick={() => setBulkOpen(true)}>群发消息</Button>
-        <Button icon={<Download size={17} />} disabled={busy} onClick={() => void act(async () => { const result = await window.artway.downloadCustomerTemplate(); if (!result.cancelled) setNotice("模板已保存，请在“客户名单”中填写资料，填写规则见“填写说明”。"); })}>下载模板</Button>
+        <Button icon={<FileSpreadsheet size={16} />} onClick={onImport} disabled={loading || busy}>导入客户</Button>
       </div>
     </div>
     {notice && <div className="customer-inline-notice" role="status">{notice}</div>}
@@ -54,11 +54,11 @@ export function CustomerPage({ customers, accounts, activeId, loading, onImport,
     <div className="customer-filters">
       <Input aria-label="搜索客户" contentBefore={<Search size={16} />} placeholder="搜索客户、联系人、号码或备注" value={query} onChange={(_, d) => setQuery(d.value)} />
       <span className="customer-result-count">{filtered.length} 位客户</span>
-      <Button appearance="subtle" icon={<FileSpreadsheet size={16} />} onClick={onImport} disabled={loading || busy}>导入客户</Button>
+      <Button appearance="subtle" icon={<Download size={17} />} disabled={busy} onClick={() => void act(async () => { const result = await window.artway.downloadCustomerTemplate(); if (!result.cancelled) setNotice("模板已保存，请在“客户名单”中填写资料，填写规则见“填写说明”。"); })}>下载模板</Button>
     </div>
     <div className={`customer-workbench ${selected ? "has-detail" : ""}`}>
       <div className="customer-table-container">
-        {loading ? <div className="customer-page-empty"><Spinner label="正在载入客户" /></div> : customers.length === 0 ? <div className="customer-page-empty"><UsersRound size={32} /><h2>把客户带进工作区</h2><p>下载模板填写客户资料，再通过列表工具栏的“导入客户”上传。</p><small>必填：名称、国家、号码</small></div> : filtered.length === 0 ? <div className="customer-page-empty"><Search size={28} /><h2>没有匹配的客户</h2><Button onClick={() => { setQuery(""); }}>清除筛选</Button></div> :
+        {loading ? <div className="customer-page-empty"><Spinner label="正在载入客户" /></div> : customers.length === 0 ? <div className="customer-page-empty"><UsersRound size={32} /><h2>把客户带进工作区</h2><p>下载模板填写客户资料，再点击顶部“导入客户”上传。</p><small>必填：名称、国家、号码</small></div> : filtered.length === 0 ? <div className="customer-page-empty"><Search size={28} /><h2>没有匹配的客户</h2><Button onClick={() => { setQuery(""); }}>清除筛选</Button></div> :
         <table className="customer-table"><colgroup>{[0,1,2,3,4].map(column => <col key={column} style={{width:"20%"}} />)}</colgroup><thead><tr><th>客户名称</th><th>国家</th><th>WhatsApp</th><th>联系次数</th><th>操作</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.id} className={selectedId === item.id ? "selected" : ""}><td><button className="customer-name-button" disabled={busy} onClick={() => setSelectedId(item.id)}>{item.name}</button></td><td><span className="customer-model-label">{item.country || "未填写"}</span></td><td className="customer-phone">{item.phone ? `+${item.phone}` : <span className="muted">未填写</span>}</td><td><div className="customer-contact-count"><span>{item.contactHistory?.length || 0} 次</span><Tooltip relationship="description" content={<ContactDates history={item.contactHistory || []} />}><Button appearance="subtle" size="small" icon={<Clock3 size={15} />} aria-label={`查看 ${item.name} 的联系日期`} /></Tooltip></div></td><td><Button size="small" appearance="subtle" disabled={busy} onClick={() => setSelectedId(item.id)}>查看 / 编辑</Button></td></tr>)}</tbody></table>}
       </div>
       {selected && <aside className="customer-detail" aria-label="客户详情">

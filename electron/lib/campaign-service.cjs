@@ -129,7 +129,11 @@ class CampaignService {
         let result;
         try {
           const dispatch = () => {
-            if (job.status !== 'running') throw new Error('任务已暂停或停止，本条未发送。');
+            if (job.status !== 'running') {
+              const error = new Error('任务已暂停或停止，本条未发送。');
+              error.code = 'CAMPAIGN_STOPPED_BEFORE_DISPATCH';
+              throw error;
+            }
             const latest = this.customers.list().find(c => c.id === row.customerId);
             if ((!row.manual || row.customerId) && (!latest || latest.phone !== row.phone || recentlyContacted(latest, job.cooldownDays))) throw new Error('发送前客户已删除、号码修改或已有联系记录，本条未发送。');
             if(row.manual && this.customers.deletedCustomers.some(c=>[c.phone,...(c.importPhones||[])].includes(row.phone)))throw new Error('该号码已删除，本条未发送。');
@@ -138,10 +142,13 @@ class CampaignService {
           const send = () => this.send(job.accountId, row, dispatch, () => this.save());
           result = await send();
           if (result?.retryable && !row.dispatched && job.status === 'running') result = await send();
-        } catch (error) { result = { status: row.dispatched ? 'unconfirmed' : 'failed', reason: error.message }; }
+        } catch (error) { result = { status: row.dispatched ? 'unconfirmed' : 'failed', reason: error.message, code: error.code }; }
         if (!row.dispatched && job.status !== 'running') {
           row.status = job.status === 'paused' ? 'pending' : 'cancelled';
-          row.reason = job.status === 'paused' ? '任务已暂停，尚未发送' : '任务已停止，尚未发送';
+          const detail = job.status === 'paused' ? '任务已暂停，尚未发送' : '任务已停止，尚未发送';
+          row.reason = result?.reason && result.code !== 'CAMPAIGN_STOPPED_BEFORE_DISPATCH'
+            ? `${detail}。暂停或停止前的发送结果：${result.reason}`
+            : detail;
           this.save(); break;
         }
         const confirmed = row.dispatched === true && result?.status === 'succeeded' && typeof result.messageId === 'string' && result.messageId.length > 0;

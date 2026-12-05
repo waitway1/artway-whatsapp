@@ -1,5 +1,30 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {test,expect,_electron}=require('@playwright/test');
+test('clears a campaign draft when paused before dispatch', async () => {
+ const root = path.resolve(__dirname, '..');
+ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'artway-paused-draft-'));
+ const app = await _electron.launch({
+   executablePath: require('electron'), args: [root], cwd: root,
+   env: {...process.env, ARTWAY_USER_DATA_DIR: data, ARTWAY_MOCK_BROWSER: '1', ARTWAY_SKIP_CDP: '1'},
+ });
+ try {
+   const page = await app.firstWindow();
+   await page.waitForLoadState('load');
+   const result = await app.evaluate(async ({app, BrowserWindow}) => {
+     const {pathToFileURL} = process.mainModule.require('node:url');
+     const sender = process.mainModule.require(app.getAppPath() + '/electron/lib/whatsapp-sender.cjs');
+     const contents = BrowserWindow.getAllWindows()[0].webContents;
+     const row = {phone: '10000000001', message: 'Campaign draft'};
+     const result = await sender.sendWhatsAppMessage(contents, row, () => {
+       throw Object.assign(new Error('Paused'), {code: 'CAMPAIGN_STOPPED_BEFORE_DISPATCH'});
+     }, {mockUrl: pathToFileURL(app.getAppPath() + '/electron/mock-send.html').href, readyTimeout: 2500});
+     const chat = await sender.evaluate(contents, sender.inspectChat, row.phone);
+     return {code: result.code, reason: result.reason, draft: chat.draft.trim(), sent: chat.ids.length};
+   });
+   expect(result).toEqual({code: 'CAMPAIGN_STOPPED_BEFORE_DISPATCH', reason: 'Paused', draft: '', sent: 0});
+ } finally { await app.close(); }
+});
+
 test('recognizes current WhatsApp message ids and SVG receipts without counting incoming or old messages',async()=>{
  const root=path.resolve(__dirname,'..');const data=fs.mkdtempSync(path.join(os.tmpdir(),'artway-modern-'));
  const app=await _electron.launch({executablePath:require('electron'),args:[root],cwd:root,env:{...process.env,ARTWAY_USER_DATA_DIR:data,ARTWAY_MOCK_BROWSER:'1',ARTWAY_SKIP_CDP:'1'}});
@@ -68,3 +93,4 @@ test('photo upload handles a missing chooser event without touching the sticker 
     expect(await page.locator('#sticker').evaluate(input => input.files.length)).toBe(0);
   } finally { await app.close(); }
 });
+

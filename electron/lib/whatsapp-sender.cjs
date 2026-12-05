@@ -38,14 +38,16 @@ async function evaluate(contents, fn, ...args) {
   if (contents.isDestroyed()) throw new Error('账号浏览器已关闭');
   if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
   const expression = `(${fn.toString()})(${args.map(arg => JSON.stringify(arg)).join(',')})`;
-  const result = await contents.debugger.sendCommand('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  const result = await bounded(contents.debugger.sendCommand('Runtime.evaluate', {
+    expression, returnByValue: true, awaitPromise: true,
+  }), 10000, 'WhatsApp 页面未响应，读取会话状态超时。');
   if (result.exceptionDetails) throw new Error('WhatsApp 页面暂不可操作，请检查登录状态');
   return result.result.value;
 }
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-async function bounded(promise, ms) {
+async function bounded(promise, ms, reason = 'WhatsApp 页面加载超时，请检查网络后重试') {
   let timer;
-  try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('WhatsApp 页面加载超时，请检查网络后重试')), ms); })]); }
+  try { return await Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(reason)), ms); })]); }
   finally { clearTimeout(timer); }
 }
 
@@ -188,29 +190,35 @@ function phoneAliases(phone) {
   return aliases;
 }
 
-function findVerifiedContactPanel(aliases, requiresAction = false) {
+function findVerifiedContactPanel(aliases, requiresAction = false, verifiedUsername = '') {
   const panels = [...document.querySelectorAll('[data-testid="drawer-right"]')];
   for (const panel of panels) {
     const visible = node => node.getBoundingClientRect().width > 0 && node.getBoundingClientRect().height > 0;
-    if (!visible(panel) || !panel.innerText.split('\n').some(line =>
+    if (!visible(panel)) continue;
+    const lines = panel.innerText.split('\n');
+    const numberMatches = lines.some(line =>
       /^[+\d\s().\-\u200e\u200f\u2066-\u2069]+$/.test(line.trim()) &&
-      aliases.includes(line.replace(/\D/g, '')))) continue;
-    if (!requiresAction) return true;
+      aliases.includes(line.replace(/\D/g, '')));
+    const usernameMatches = verifiedUsername && lines.some(line => line.trim().toLowerCase() === verifiedUsername);
+    if (!numberMatches && !usernameMatches) continue;
+    if (!requiresAction) return numberMatches;
     const buttons = [...panel.querySelectorAll('button,[role="button"]')].filter(visible);
     const edit = buttons.find(node => /^(编辑|Edit)$/i.test(node.getAttribute('aria-label') || ''));
     const add = buttons.find(node => /^(添加|添加到联系人|添加联系人|添加为联系人|保存联系人|Add|Add as contact|Add to contacts|Save contact)$/i.test((node.getAttribute('aria-label') || node.innerText).trim()));
-    const action = edit || add;
+    const action = numberMatches ? edit || add : add;
     if (!action) continue;
     document.querySelectorAll('[data-artway-contact-action]').forEach(node => node.removeAttribute('data-artway-contact-action'));
     action.setAttribute('data-artway-contact-action', 'true');
-    return {edit: Boolean(edit)};
+    return {edit: action === edit, username: numberMatches ? '' : verifiedUsername};
   }
   return false;
 }
 
 async function syncContactName(contents, phone, desiredName, binding, timeout=45000) {
   const current = await evaluate(contents, inspectChat, phone, '', [], null, binding);
-  if (current.verified && current.composer && current.title === desiredName) return binding;
+  if (!current.verified || !current.composer) throw new Error('联系人名称同步前，收件人核验失败。');
+  if (current.title === desiredName) return binding;
+  const verifiedUsername = /^@[a-z0-9_.]+$/i.test(current.title) ? current.title.toLowerCase() : '';
   await nativeClick(contents,'[data-testid="conversation-info-header-button"]');
   const aliases = phoneAliases(phone);
   const start=Date.now();
@@ -224,10 +232,10 @@ async function syncContactName(contents, phone, desiredName, binding, timeout=45
       });
       lastOpen=Date.now();
     }
-    action = await evaluate(contents, findVerifiedContactPanel, aliases, true);
+    action = await evaluate(contents, findVerifiedContactPanel, aliases, true, verifiedUsername);
     if(action)break;await wait(200);
   }
-  if(!action)throw new Error('无法读取联系人号码或新增/编辑入口，本条未发送。');
+  if (!action) throw new Error('无法读取联系人号码或新增/编辑入口，本条未发送。');
   if(action.edit){
     const state=await evaluate(contents,inspectChat,phone,'',[],null,binding);
     if(state.title===desiredName){await evaluate(contents,()=>document.querySelector('[data-testid="drawer-right"] button[aria-label="关闭"], [data-testid="drawer-right"] button[aria-label="Close"]')?.click());return binding||{phone,title:state.title,headerId:state.headerId};}
@@ -236,6 +244,15 @@ async function syncContactName(contents, phone, desiredName, binding, timeout=45
   while(Date.now()-start<timeout){
     if(await evaluate(contents,()=>!!document.querySelector('[data-testid="contact-first-name-input"]')))break;
     await wait(200);
+  }
+  const usernameMatches = username => {
+    const form = document.querySelector('[data-testid="save-contact-drawer"]');
+    const input = form?.querySelector('[data-testid="text-input"][aria-label="用户名"], [data-testid="text-input"][aria-label="Username"]');
+    const value = (input?.value || input?.innerText || '').trim().toLowerCase().replace(/^@/, '');
+    return !!value && '@' + value === username;
+  };
+  if (action.username && !await evaluate(contents, usernameMatches, action.username)) {
+    throw new Error('添加联系人表单的用户名与已核验会话不一致，未保存联系人。');
   }
   for(const [selector,value] of [['[data-testid="contact-first-name-input"]',desiredName],['[data-testid="contact-last-name-input"]','']]){
     let matched=false;
@@ -280,6 +297,9 @@ async function syncContactName(contents, phone, desiredName, binding, timeout=45
     if(same){for(const type of ['keyDown','keyUp'])await contents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});return {phone,title:desiredName,headerId:(await evaluate(contents,inspectChat,phone)).headerId};}
     throw new Error('联系人保存按钮未就绪，未发送。');
   }
+  if (action.username && !await evaluate(contents, usernameMatches, action.username)) {
+    throw new Error('保存前联系人用户名已变化，未保存联系人。');
+  }
   await nativeClick(contents,'[data-artway-contact-save="true"]');
   const savedAt=Date.now();
   while(Date.now()-savedAt<timeout){
@@ -295,8 +315,11 @@ async function syncContactName(contents, phone, desiredName, binding, timeout=45
 
 async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTimeout = 45000, ackTimeout = 45000, saveProgress = () => {} } = {}) {
   let dispatched = Boolean(row.dispatched);
+  let binding;
+  let preparedText;
+  const normalize = value => value.replace(/\s+/g, ' ').trim();
   try {
-    let binding = await prepareRecipient(contents, row.phone, {mockUrl,readyTimeout});
+    binding = await prepareRecipient(contents, row.phone, {mockUrl,readyTimeout});
     if (row.contactName && !mockUrl) binding = await syncContactName(contents, row.phone, row.contactName, binding);
     let state = await evaluate(contents, inspectChat, row.phone, '', [], null, binding);
     if (state.draft.trim()) return { status: 'failed', fatal: true, reason: '此客户会话已有未发送草稿，请先处理。' };
@@ -322,11 +345,14 @@ async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTi
             await uploadAttachment(contents,part.attachment,!!mockUrl);
           } else {
             await evaluate(contents, () => { document.querySelector('#main footer [contenteditable="true"][role="textbox"]').focus(); });
-            if (!state.draft.trim()) await contents.insertText(part.body);
+            if (!state.draft.trim()) {
+              preparedText = part.body;
+              await contents.insertText(part.body);
+            }
             state=await evaluate(contents,inspectChat,row.phone,'',[],null,binding);
-            if(state.draft.replace(/\s+/g,' ').trim()!==part.body.replace(/\s+/g,' ').trim())throw new Error('发送前文字校验失败。');
+            if (!state.verified || normalize(state.draft) !== normalize(part.body)) throw new Error('发送前文字校验失败。');
           }
-          const clicked=await evaluate(contents,(media)=>{
+          const findSendButton = media => {
             const scopes=media?[...document.querySelectorAll('[role="dialog"], [data-animate-modal-popup="true"]'),document]:[document.querySelector('#main footer')];
             for(const scope of scopes){
               const buttons=[...(scope?.querySelectorAll('[data-icon="send"]') || [])].map(icon=>icon.closest('button,[role="button"]'));
@@ -336,9 +362,21 @@ async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTi
               if(button&&!button.disabled&&button.getBoundingClientRect().width){const rect=button.getBoundingClientRect();return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};}
             }
             return false;
-          },!!part.attachment);
+          };
+          const deadlineToSend = Date.now() + Math.min(5000, readyTimeout);
+          let clicked;
+          do {
+            clicked = await evaluate(contents, findSendButton, !!part.attachment);
+            if (clicked) break;
+            await wait(150);
+          } while (Date.now() < deadlineToSend);
           if(!clicked)throw new Error('未找到可用发送按钮。');
+          state = await evaluate(contents, inspectChat, row.phone, '', [], null, binding);
+          if (!state.verified || (!part.attachment && normalize(state.draft) !== normalize(part.body))) {
+            throw new Error('发送前会话或草稿已变化。');
+          }
           onDispatch();
+          preparedText = undefined;
           dispatched = true;
           progress[index] = { status: 'awaiting' };
           saveProgress();
@@ -371,7 +409,7 @@ async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTi
           if (progress[index]?.status === 'awaiting') {
             return {status: 'unconfirmed', fatal: !state.online || state.login, reason: describeProgress() + error.message};
           }
-          if (attempt === 1 || progress[index]?.status === 'confirmed') {
+          if (attempt === 1 || progress[index]?.status === 'confirmed' || error.code === 'CAMPAIGN_STOPPED_BEFORE_DISPATCH') {
             error.message = describeProgress() + error.message;
             throw error;
           }
@@ -387,6 +425,19 @@ async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTi
     }
     return {status: 'succeeded', messageId: parts.map((_, index) => progress[index].messageId).join(',')};
   } catch (error) {
+    if (preparedText) {
+      try {
+        const chat = await evaluate(contents, inspectChat, row.phone, '', [], null, binding);
+        if (chat.verified && normalize(chat.draft) === normalize(preparedText)) {
+          await evaluate(contents, () => document.querySelector('#main footer [contenteditable="true"][role="textbox"]').focus());
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {
+            type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2, commands: ['selectAll'],
+          });
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8});
+          await contents.debugger.sendCommand('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8});
+        }
+      } catch {}
+    }
     if (!dispatched && error instanceof InvalidRecipientError) {
       // Dismiss an explicit number error before the next recipient is opened.
       try {
@@ -401,7 +452,7 @@ async function sendWhatsAppMessage(contents, row, onDispatch, { mockUrl, readyTi
       return { status: 'skipped', fatal: true, reason: '号码无效，已跳过。WhatsApp 提示窗口仍未关闭，请关闭后继续。' };
     }
     try { await contents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}); await contents.debugger.sendCommand('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27}); } catch {}
-    return { status: dispatched ? 'unconfirmed' : 'failed', fatal: true, reason: error.message, retryable: !dispatched && !Object.keys(row.partProgress || {}).length && /联系人.*(?:入口|未就绪|未得到确认)|唯一的联系人|会话输入框未就绪/.test(error.message) };
+    return { status: dispatched ? 'unconfirmed' : 'failed', fatal: true, reason: error.message, code: error.code, retryable: !dispatched && !Object.keys(row.partProgress || {}).length && /联系人.*(?:入口|未就绪|未得到确认)|唯一的联系人|会话输入框未就绪/.test(error.message) };
   }
 }
 async function uploadAttachment(contents, attachment, testPage = false) {

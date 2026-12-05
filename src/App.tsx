@@ -538,7 +538,7 @@ function CustomerDirectoryDialog({
     if (!preview?.token || !model.trim() || !validQuantity) return;
     setImportError("");
     void onImport(preview.token, model.trim(), limit).then((report) => {
-      setSummary(`已添加 ${report.created} 位客户，跳过 ${report.skippedDuplicate} 条重复号码。${report.skippedDeleted ? ` 已跳过 ${report.skippedDeleted} 位已删除客户。` : ""}${report.updatedCategories ? ` 已为 ${report.updatedCategories} 位已有客户补充车型分类。` : ""}${report.deferredCount ? ` ${report.deferredCount} 位客户留待下次导入。` : ""}${report.markedName ? ` 标注副本已保存到原表目录：${report.markedName}` : report.markError ? ` 客户已导入，但标注副本保存失败：${report.markError}` : ""}`);
+      setSummary(`已添加 ${report.created} 位客户，跳过 ${report.skippedDuplicate} 条重复号码。${report.skippedDeleted ? ` 已跳过 ${report.skippedDeleted} 位已删除客户。` : ""}${report.updatedCategories ? ` 已为 ${report.updatedCategories} 位已有客户补充车型分类。` : ""}${report.deferredCount ? ` ${report.deferredCount} 位客户留待下次导入。` : ""}${report.markedRow ? ` 已在原表 D${report.markedRow} 标红本次进度。` : report.markError ? ` 客户已导入，但原表进度标记失败，请确认表格已关闭：${report.markError}` : ""}`);
       setPreview(null);
     }).catch((reason) => { setPreview(null); setImportError(reason instanceof Error ? reason.message : "导入失败，请重新上传。"); });
   };

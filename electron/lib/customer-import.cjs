@@ -39,9 +39,9 @@ const TEMPLATE_HEADERS = ["名称", "国家", "号码"];
 
 function readCustomerWorkbook(filePath) {
   if (require("node:path").extname(filePath).toLowerCase() !== ".xlsx") throw new Error("模板格式不符：只支持 .xlsx 文件，请下载新版模板后填写上传。");
-  let workbook;
+  let workbook, contents;
   try {
-    const contents = require("node:fs").readFileSync(filePath);
+    contents = require("node:fs").readFileSync(filePath);
     if (contents.subarray(0, 4).toString("hex") !== "504b0304") throw new Error("Invalid XLSX");
     workbook = XLSX.read(contents, { type: "buffer", cellText: true, cellDates: false });
   } catch { throw new Error("文件无法读取，请上传有效的 .xlsx 文件。"); }
@@ -76,7 +76,7 @@ function readCustomerWorkbook(filePath) {
     const country = normalizeCountryName(countryValue);
     customers.push({ name, country, phone, status: "new", displayName: `${name}-${country}` });
   }
-  return { sheetName: "客户名单", customers, rowNumbers: [...rowNumbers].sort((a,b)=>a-b), workbook, invalidRows: 0 };
+  return { sheetName: "客户名单", customers, rowNumbers: [...rowNumbers].sort((a,b)=>a-b), sourceBytes: contents, workbook, invalidRows: 0 };
 }
 
 module.exports = { normalizeCountryName, readCustomerWorkbook, TEMPLATE_HEADERS };
